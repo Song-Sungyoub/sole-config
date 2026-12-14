@@ -8,6 +8,7 @@ public sealed record ScriptDefinition(int SchemaVersion, string Id, string Name,
 {
     public string Language {get;init;}="python";
     public bool IsExample => Id.StartsWith("example-");
+    public string Group => IsExample ? "예제 · 저장하면 사본" : "내 스크립트";
     public string Label => IsExample ? "기본 예제 · 사본으로 저장" : UpdatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
 }
 

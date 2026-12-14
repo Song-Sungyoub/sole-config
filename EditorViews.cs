@@ -179,8 +179,10 @@ public partial class MainWindow
             FrameworkElement value;
             if (node.Kind == "Boolean")
             {
-                var check = new CheckBox { Content = node.Value, IsChecked = node.Value == "true", IsEnabled = node.Editable, DataContext = node, Margin = new Thickness(12, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };check.SetResourceReference(FontFamilyProperty, "ValueFont");check.SetResourceReference(ForegroundProperty, "BoolText");
-                check.Click += ToggleBool; value = check;
+                // ponytail: only the box toggles; the label is plain text so a click on it just selects the row.
+                var check = new CheckBox { IsChecked = node.Value == "true", IsEnabled = node.Editable, DataContext = node, VerticalAlignment = VerticalAlignment.Center };
+                var label = new TextBlock { Text = node.Value, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };label.SetResourceReference(FontFamilyProperty, "ValueFont");label.SetResourceReference(ForegroundProperty, "BoolText");
+                check.Click += ToggleBool; value = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center, Children = { check, label } };
             }
             else
             {

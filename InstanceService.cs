@@ -8,6 +8,8 @@ namespace ConfigEditor;
 
 internal sealed class InstanceService : IDisposable
 {
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(uint processId);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint processId);
     private readonly Mutex mutex;
     private readonly CancellationTokenSource stop = new();
     private readonly string name;
@@ -23,6 +25,8 @@ internal sealed class InstanceService : IDisposable
     {
         using var client = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         await client.ConnectAsync(5000);
+        // Windows only lets the foreground process hand focus on; the user just launched us, so pass it to the open window.
+        if (GetNamedPipeServerProcessId(client.SafePipeHandle, out var pid)) AllowSetForegroundWindow(pid);
         using var writer = new StreamWriter(client, leaveOpen: true) { AutoFlush = true };
         using var reader = new StreamReader(client, leaveOpen: true);
         await writer.WriteLineAsync(JsonSerializer.Serialize(args));

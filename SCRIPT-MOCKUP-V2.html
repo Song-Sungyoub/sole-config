@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>스크립트 변환 목업 v2</title>
+<style>
+@font-face{font-family:Pretendard;src:url('Assets/Fonts/Pretendard-Regular.ttf') format('truetype');font-display:swap}
+/* 스크립트로 값 변환 v2 (3차).
+   배치: 위 = 스크립트 선택 메뉴와 설명, 가운데 = 코드(창 폭 전체), 아래 = 적용 대상·시험 값 표(높이 드래그), 맨 아래 = 적용.
+   코드·값을 고치면 잠시 뒤 자동 실행. 대상은 값 하나 또는 여러 값. 토큰은 UI-MOCKUP-V2와 같다. */
+:root{
+  --chrome:#eef0f3; --surface:#ffffff; --ink:#1f2733; --muted:#68717f; --line:#e1e4e9; --hover:#f3f5f8;
+  --band:#f5f7fa; --accent:#0a66d8; --sel:#e4eefb; --changed:#b86e00; --warnbg:#fdf3e3; --ok:#0b7468; --danger:#c42b1c; --dangerbg:#fbeeec;
+  --kw:#7340b0; --str:#0b7468; --num:#b86e00; --fn:#0a66d8; --cm:#8a93a0;
+  --ui:Pretendard,"Segoe UI",sans-serif; --mono:"Cascadia Mono",Consolas,"D2Coding",monospace;
+  color-scheme:light;
+}
+:root[data-theme="dark"]{
+  --chrome:#1c1f24; --surface:#24282e; --ink:#e2e5ea; --muted:#949daa; --line:#353a43; --hover:#2b3037; --band:#2a2f36;
+  --accent:#5aa2f2; --sel:#2b3c55; --changed:#e2a245; --warnbg:#3a3122; --ok:#56c2b4; --danger:#f0705f; --dangerbg:#3a2826;
+  --kw:#bb97ee; --str:#56c2b4; --num:#e2a245; --fn:#5aa2f2; --cm:#7d8691; color-scheme:dark;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --chrome:#1c1f24; --surface:#24282e; --ink:#e2e5ea; --muted:#949daa; --line:#353a43; --hover:#2b3037; --band:#2a2f36;
+  --accent:#5aa2f2; --sel:#2b3c55; --changed:#e2a245; --warnbg:#3a3122; --ok:#56c2b4; --danger:#f0705f; --dangerbg:#3a2826;
+  --kw:#bb97ee; --str:#56c2b4; --num:#e2a245; --fn:#5aa2f2; --cm:#7d8691; color-scheme:dark}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--band);color:var(--ink);font:13px/1.45 var(--ui);display:flex;flex-direction:column;align-items:center;padding:20px 16px;overflow:auto}
+button,input,textarea{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer;padding:0}
+button:disabled{cursor:default;opacity:.45}
+:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.muted{color:var(--muted)}
+.mono{font-family:var(--mono);font-size:12.5px}
+.fill{flex:1}
+
+.review{width:min(1100px,100%);display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-bottom:10px;font-size:12px;color:var(--muted)}
+.review b{font-weight:400;color:var(--ink)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:4px;overflow:hidden;background:var(--surface)}
+.seg button{padding:3px 9px}
+.seg button[aria-pressed="true"]{background:var(--sel);color:var(--accent)}
+
+/* 창 */
+.win{width:min(1100px,100%);height:760px;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-radius:8px;overflow:hidden;box-shadow:0 8px 28px rgb(0 0 0 / .12)}
+.titlebar{height:34px;display:flex;align-items:center;gap:8px;padding-left:12px;flex-shrink:0;background:var(--chrome);user-select:none}
+.titlebar .name{font-size:12px}
+.pill{font-size:11px;padding:0 6px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
+.close{width:46px;height:100%;display:grid;place-items:center}
+.close:hover{background:var(--danger);color:#fff}
+.close svg{width:10px;height:10px;stroke:currentColor;stroke-width:1;fill:none}
+.ghost{height:26px;min-width:26px;padding:0 6px;border-radius:4px;display:inline-grid;place-items:center;white-space:nowrap}
+.ghost:hover:not(:disabled){background:var(--hover)}
+.btn{height:28px;padding:0 12px;border-radius:4px;border:1px solid var(--line);background:var(--surface);white-space:nowrap}
+.btn:hover:not(:disabled){background:var(--hover)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.primary:hover:not(:disabled){filter:brightness(1.08)}
+
+/* 머리: 스크립트 선택 + 설명 */
+.head{display:flex;align-items:center;gap:6px;height:46px;padding:0 10px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:var(--chrome)}
+.picker{position:relative}
+.pickbtn{display:flex;align-items:center;gap:6px;height:30px;padding:0 8px 0 10px;border:1px solid var(--line);border-radius:4px;background:var(--surface);max-width:320px}
+.pickbtn:hover{background:var(--hover)}
+.pickbtn .nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pickbtn .caret{color:var(--muted);font-size:11px}
+.pop{position:absolute;left:0;top:36px;width:320px;max-height:380px;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-radius:6px;box-shadow:0 8px 24px rgb(0 0 0 / .16);z-index:10}
+.pop .search{display:flex;align-items:center;gap:6px;margin:8px;height:28px;padding:0 8px;border:1px solid var(--line);border-radius:4px}
+.pop .search:focus-within{border-color:var(--accent)}
+.pop .search input{flex:1;min-width:0;border:0;outline:0;background:none}
+.pop .list{overflow:auto;padding:0 4px 4px}
+.group{font-size:11px;letter-spacing:.04em;color:var(--muted);padding:6px 8px 2px}
+.item{display:block;width:100%;text-align:left;padding:6px 8px;border-radius:4px}
+.item:hover{background:var(--hover)}
+.item[aria-selected="true"]{background:var(--sel)}
+.item .d{display:block;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pop .newrow{border-top:1px solid var(--line);padding:4px}
+.pop .newrow button{width:100%;text-align:left;padding:6px 8px;border-radius:4px;color:var(--accent)}
+.pop .newrow button:hover{background:var(--hover)}
+.desc{flex:1;min-width:0;border:1px solid transparent;border-radius:4px;outline:0;background:none;color:var(--muted);padding:4px 6px}
+.desc:hover{border-color:var(--line)}
+.desc:focus{border-color:var(--accent);color:var(--ink);background:var(--surface)}
+.state{font-size:12px;color:var(--muted);white-space:nowrap;display:flex;align-items:center;gap:5px}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--changed);flex-shrink:0;display:inline-block}
+.menuwrap{position:relative}
+.menu{position:absolute;right:0;top:32px;min-width:190px;background:var(--surface);border:1px solid var(--line);border-radius:6px;box-shadow:0 6px 20px rgb(0 0 0 / .14);padding:4px;z-index:10}
+.menu button{display:flex;justify-content:space-between;gap:16px;width:100%;padding:6px 10px;border-radius:4px;text-align:left}
+.menu button:hover:not(:disabled){background:var(--hover)}
+.menu hr{border:0;border-top:1px solid var(--line);margin:4px}
+
+/* 코드 */
+.editor{flex:1;min-height:120px;overflow:auto;font:13px/20px var(--mono)}
+.editor .grid{display:grid;grid-template-columns:44px 1fr;min-height:100%}
+.gutter{padding:8px 10px 8px 0;text-align:right;color:var(--muted);user-select:none;background:var(--band);border-right:1px solid var(--line)}
+.gutter span{display:block}
+.gutter .err{color:var(--danger);font-weight:600}
+.stack{position:relative;min-width:0}
+.stack pre,.stack textarea{margin:0;padding:8px 12px;font:inherit;white-space:pre;tab-size:4;border:0}
+.stack pre{pointer-events:none;min-height:100%}
+.stack textarea{position:absolute;inset:0;width:100%;height:100%;resize:none;outline:0;background:none;color:transparent;caret-color:var(--ink);overflow:hidden}
+.stack textarea::selection{background:var(--sel);color:transparent}
+.errl{display:block;background:var(--dangerbg);box-shadow:inset 2px 0 var(--danger)}
+.t-kw{color:var(--kw)}.t-str{color:var(--str)}.t-num{color:var(--num)}.t-fn{color:var(--fn)}.t-cm{color:var(--cm);font-style:italic}.t-io{font-weight:600}
+
+/* 표 위 띠: 계약·자동 실행 상태·분할 손잡이 */
+.bar{display:flex;align-items:center;gap:10px;height:32px;padding:0 10px 0 12px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:var(--band);font-size:12px;color:var(--muted);cursor:row-resize;user-select:none;flex-shrink:0}
+.bar b{font-weight:400;font-family:var(--mono);color:var(--ink)}
+.bar button,.bar label{cursor:pointer}
+.runstate{display:flex;align-items:center;gap:6px}
+.spin{width:10px;height:10px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--accent);animation:sp .7s linear infinite}
+@keyframes sp{to{transform:rotate(1turn)}}
+.okc{color:var(--ok)}.badc{color:var(--danger)}
+.switch{display:flex;align-items:center;gap:5px}
+.switch input{accent-color:var(--accent);margin:0}
+
+/* 시험 표 */
+.tablewrap{height:var(--th,250px);min-height:110px;overflow:auto;flex-shrink:0}
+table{width:100%;border-collapse:collapse;table-layout:fixed}
+th{position:sticky;top:0;z-index:1;background:var(--surface);text-align:left;font-weight:400;font-size:12px;color:var(--muted);height:28px;padding:0 8px;border-bottom:1px solid var(--line)}
+td{padding:0 8px;height:32px;border-bottom:1px solid var(--line);vertical-align:middle;font:12.5px/18px var(--mono)}
+td.ui{font:12.5px/18px var(--ui)}
+col.ck{width:34px}col.where{width:30%}col.arrow{width:24px}
+td.arrow{color:var(--muted);text-align:center;font-family:var(--ui)}
+tr.off td:not(:first-child){opacity:.45}
+td input[type=checkbox],th input[type=checkbox]{accent-color:var(--accent);margin:0}
+td .val{display:block;width:100%;border:1px solid transparent;border-radius:3px;background:none;outline:0;padding:3px 5px;font:inherit}
+td .val:hover{border-color:var(--line)}
+td .val:focus{border-color:var(--accent);background:var(--surface)}
+.res{display:flex;align-items:center;gap:6px;min-width:0}
+.res .v{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.res.same .v{color:var(--muted)}
+.res.err{color:var(--danger);font-family:var(--ui)}
+.res.err .v{white-space:normal}
+.tag{flex-shrink:0;font:11px/1 var(--ui);padding:3px 6px;border-radius:3px;background:var(--warnbg);color:var(--changed);white-space:nowrap}
+.tag.block{background:var(--dangerbg);color:var(--danger)}
+.tag.same{background:var(--band);color:var(--muted)}
+td.where{font-family:var(--ui);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+td.where .file{color:var(--muted)}
+tr.test td.where{color:var(--muted)}
+.rowx{visibility:hidden;color:var(--muted)}
+tr:hover .rowx{visibility:visible}
+.addrow td{border-bottom:0}
+.link{color:var(--accent)}
+.link:hover{text-decoration:underline}
+.log{display:none;border-top:1px solid var(--line);max-height:110px;overflow:auto;margin:0;padding:6px 12px;font:12px/18px var(--mono);white-space:pre-wrap;background:var(--band);flex-shrink:0}
+.log.open{display:block}
+
+/* 하단 */
+.foot{display:flex;align-items:center;gap:10px;min-height:54px;padding:8px 12px;border-top:1px solid var(--line);background:var(--chrome);flex-shrink:0}
+.foot .hint{flex:1;min-width:0;font-size:12.5px;color:var(--muted)}
+.foot .hint b{font-weight:600;color:var(--ink)}
+.foot.confirm{background:var(--sel)}
+.foot.confirm.warned{background:var(--warnbg)}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--surface);padding:8px 14px;border-radius:6px;font-size:12.5px;z-index:20}
+
+@media (max-width:760px){
+  body{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+  .win{height:auto}
+  .editor{min-height:200px}
+  .desc{display:none}
+  col.where{width:38%}
+}
+</style>
+</head>
+<body>
+<div class="review" aria-label="목업 조작">
+  <span><b>목업 조작</b> (제품 화면 아님)</span>
+  <span>대상 <span class="seg" id="targetSeg"></span></span>
+  <span>상태 <span class="seg" id="stateSeg"></span></span>
+  <span>테마 <span class="seg" id="themeSeg"></span></span>
+</div>
+
+<div class="win" role="dialog" aria-label="스크립트로 값 변환">
+  <div class="titlebar">
+    <span class="name">스크립트로 값 변환</span><span class="pill">Beta</span><span class="fill"></span>
+    <button class="close" title="닫기" aria-label="닫기"><svg viewBox="0 0 10 10"><path d="M0 0L10 10M10 0L0 10"/></svg></button>
+  </div>
+  <div class="head">
+    <div class="picker">
+      <button class="pickbtn" id="pick" aria-haspopup="listbox" title="스크립트 고르기"><span class="nm" id="pickName"></span><span class="caret">▾</span></button>
+      <div class="pop" id="pop" hidden>
+        <label class="search"><input id="q" placeholder="스크립트 찾기" aria-label="스크립트 찾기"></label>
+        <div class="list" id="list" role="listbox"></div>
+        <div class="newrow"><button id="newBtn">＋ 새 스크립트</button></div>
+      </div>
+    </div>
+    <input class="desc" id="desc" placeholder="설명 추가" aria-label="스크립트 설명">
+    <span class="state" id="saveState"></span>
+    <button class="btn" id="save" title="Ctrl+S">저장</button>
+    <span class="menuwrap"><button class="ghost" id="more" aria-label="더 보기" aria-haspopup="menu">⋯</button>
+      <div class="menu" id="menu" hidden role="menu">
+        <button id="rename" role="menuitem">이름 바꾸기</button>
+        <button id="saveAs" role="menuitem">사본으로 저장</button>
+        <button id="reload" role="menuitem">보관함 다시 읽기</button>
+        <hr><button id="del" role="menuitem">삭제</button>
+      </div></span>
+  </div>
+
+  <div class="editor" id="editor"><div class="grid"><div class="gutter" id="gutter"></div>
+    <div class="stack"><pre id="hl" aria-hidden="true"></pre><textarea id="code" spellcheck="false" aria-label="변환 코드"></textarea></div></div></div>
+
+  <div class="bar" id="bar" title="위아래로 끌어 표 높이 조절">
+    <span><b>value</b> → <b>result</b> · Python 3.13 · 5초</span>
+    <span class="runstate" id="runState"></span>
+    <span class="fill"></span>
+    <button class="link" id="logBtn"></button>
+    <label class="switch" title="코드나 값을 고치면 0.6초 뒤 자동으로 실행합니다"><input type="checkbox" id="auto" checked>자동 미리보기</label>
+    <button class="ghost" id="runNow" title="지금 실행 (Ctrl+Enter)">▷ 실행</button>
+  </div>
+  <div class="tablewrap" id="tablewrap"><table>
+    <colgroup><col class="ck"><col class="where"><col><col class="arrow"><col></colgroup>
+    <thead><tr><th><input type="checkbox" id="all" aria-label="모두 선택"></th><th id="whereH">적용 대상</th><th>현재 값</th><th></th><th>결과</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table></div>
+  <pre class="log" id="log"></pre>
+  <div class="foot" id="foot"></div>
+</div>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const intErr=(p,line)=>({line,msg:`ValueError: invalid literal for int() with base 10: '${p}'`});
+const examples=[
+ {id:'ip',name:'IP 각 자리 −44',desc:'각 숫자에서 44를 빼서 주소 해석',ex:true,
+  code:'# 각 자리에서 44를 뺀다\nparts = value.split(".")\nresult = ".".join(str(int(part) - 44) for part in parts)',
+  fn:v=>v.split('.').map(p=>{if(!/^\s*-?\d+\s*$/.test(p))throw intErr(p,3);return String(parseInt(p)-44)}).join('.')},
+ {id:'trim',name:'앞뒤 공백 제거',desc:'문자열 앞뒤 공백 정리',ex:true,code:'result = value.strip()',fn:v=>v.trim()},
+ {id:'upper',name:'대문자로 변환',desc:'영문을 대문자로 통일',ex:true,code:'result = value.upper()',fn:v=>v.toUpperCase()},
+];
+const mine=[{id:'port',name:'포트 +1000',desc:'개발 서버 포트로 바꾸기',ex:false,code:'result = int(value) + 1000',
+  fn:v=>{if(!/^\s*\d+\s*$/.test(v))throw intErr(v,1);return String(parseInt(v)+1000)}},
+ {id:'ipx',name:'IP 끝자리 x 처리',desc:'끝자리가 x면 0으로',ex:false,code:'result = value.replace(".x", ".0")',fn:v=>v.replace('.x','.0')}];
+const all=()=>[...mine,...examples], cur=()=>all().find(x=>x.id===S.sel);
+
+// 대상: 값 하나 / 여러 값(트리에서 여러 행 선택) / Number 값 / 없음
+const sets={
+  one:{script:'ip',rows:[{file:'IOMS_config.ini',path:'[Commons] › Server',kind:'String',v:'54.54.54.154'}]},
+  many:{script:'ip',rows:[
+    ['Devices › [0] › IpByBand › S','54.54.54.167'],['Devices › [0] › IpByBand › X','54.54.54.169'],
+    ['Devices › [1] › IpByBand › S','54.54.54.168'],['Devices › [1] › IpByBand › X','54.54.54.170'],
+    ['Devices › [2] › IpByBand › S','54.54.54.171'],['Devices › [2] › IpByBand › X','10.0.0.1'],
+  ].map(([path,v])=>({file:'ScdConfig.json',path,kind:'String',v}))},
+  number:{script:'port',rows:[{file:'ScdConfig.json',path:'$ › TcpStatus › Port',kind:'Number',v:'8080'}]},
+  none:{script:'ip',rows:[]},
+};
+let S={sel:'ip',dirty:false,target:'one',state:'ready',confirm:false,auto:true,log:'',logOpen:false,elapsed:0,rows:[],tests:[]};
+function loadTarget(k){S.target=k;const t=sets[k];S.sel=t.script;S.dirty=false;S.confirm=false;
+  S.rows=t.rows.map(r=>({...r,on:true}));S.tests=k==='none'?[{v:'236.44.46.45'},{v:''}]:[{v:k==='number'?'65530':'236.44.46.45'}];schedule(0)}
+
+function check(r,isTarget){
+  if(r.err||r.out==null)return [];
+  const w=[];
+  if(isTarget&&r.kind==='Number'&&!/^-?\d+(\.\d+)?$/.test(r.out))w.push({block:true,msg:'Number에 넣을 수 없음'});
+  if(/(^|\.)-\d/.test(r.out))w.push({msg:'음수 자리'});
+  if(r.out==='')w.push({msg:'빈 문자열'});else if(r.out!==r.out.trim())w.push({msg:'앞뒤 공백'});
+  if(isTarget&&r.out===r.v)w.push({same:true,msg:'변화 없음'});
+  return w;
+}
+function highlight(src){
+  const re=/(#.*$)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(\b\d+(?:\.\d+)?\b)|\b(def|return|for|in|if|elif|else|while|import|from|as|and|or|not|None|True|False|try|except|with|lambda|pass|break|continue)\b|\b(str|int|float|len|range|print|join|split|strip|upper|lower|replace|format)\b(?=\s*\()|\b(value|result)\b/gm;
+  let out='',last=0,m;
+  while((m=re.exec(src))){out+=esc(src.slice(last,m.index));const c=m[1]?'cm':m[2]?'str':m[3]?'num':m[4]?'kw':m[5]?'fn':'io';out+=`<span class="t-${c}">${esc(m[0])}</span>`;last=re.lastIndex}
+  return out+esc(src.slice(last));
+}
+function seg(el,opts,get,set){el.innerHTML=opts.map(([v,l])=>`<button data-v="${v}" aria-pressed="${get()===v}">${l}</button>`).join('');el.onclick=e=>{const b=e.target.closest('button');if(b){set(b.dataset.v);render()}}}
+function renderReview(){
+  seg($('targetSeg'),[['one','값 하나'],['many','여러 값 6개'],['number','Number 값'],['none','대상 없음']],()=>S.target,loadTarget);
+  seg($('stateSeg'),[['auto','자동 실행 결과'],['running','실행 중'],['error','오류'],['confirm','적용 확인']],()=>S.confirm?'confirm':S.state==='running'?'running':S.state==='error'?'error':'auto',v=>{
+    S.confirm=false;clearTimeout(timer);
+    if(v==='running'){S.state='running';[...S.rows,...S.tests].forEach(r=>{delete r.out;delete r.err})}
+    else if(v==='error'){if(!S.rows.length)S.tests[0].v='54.54.x.154';else S.rows[0].v='54.54.x.154';runNow()}
+    else if(v==='confirm'){runNow();S.confirm=S.state!=='running'&&applicable().length>0}
+    else runNow()});
+  const t=document.documentElement.dataset.theme||'auto';
+  seg($('themeSeg'),[['auto','시스템'],['light','라이트'],['dark','다크']],()=>t,v=>{if(v==='auto')delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=v});
+}
+function renderList(){
+  const q=$('q').value.trim().toLowerCase(), m=x=>!q||(x.name+x.desc).toLowerCase().includes(q);
+  const row=x=>`<button class="item" role="option" data-id="${x.id}" aria-selected="${x.id===S.sel}">${esc(x.name)}<span class="d">${esc(x.desc||'설명 없음')}</span></button>`;
+  const a=mine.filter(m),b=examples.filter(m);
+  $('list').innerHTML=(a.length?`<div class="group">내 스크립트</div>${a.map(row).join('')}`:'')+(b.length?`<div class="group">예제 · 저장하면 사본</div>${b.map(row).join('')}`:'')+(!a.length&&!b.length?`<div class="group">“${esc(q)}” 없음</div>`:'');
+}
+const applicable=()=>S.rows.filter(r=>r.on&&r.out!=null&&!r.err&&!check(r,true).some(w=>w.block||w.same));
+function resCell(r,isTarget){
+  if(r.err)return `<div class="res err"><span class="v"><b>${r.err.line}행</b> ${esc(r.err.msg.replace(/^ValueError: /,''))} · <button class="link goErr" data-line="${r.err.line}">코드 보기</button></span></div>`;
+  if(r.out==null)return `<div class="res"><span class="v muted" style="font-family:var(--ui)">${S.state==='running'?'실행 중…':'—'}</span></div>`;
+  const w=check(r,isTarget);
+  return `<div class="res${w.some(x=>x.same)?' same':''}"><span class="v" title="${esc(r.out)}">${r.out===''?'<span class="muted">(빈 문자열)</span>':esc(r.out)}</span>${w.map(x=>`<span class="tag${x.block?' block':x.same?' same':''}">${x.block?'⛔ ':x.same?'':'⚠ '}${esc(x.msg)}</span>`).join('')}</div>`;
+}
+function renderRows(){
+  const many=S.rows.length>1;
+  $('whereH').textContent=S.rows.length?'적용 대상':'시험 값';
+  $('all').style.visibility=many?'visible':'hidden';
+  $('all').checked=S.rows.length>0&&S.rows.every(r=>r.on);$('all').indeterminate=S.rows.some(r=>r.on)&&!S.rows.every(r=>r.on);
+  const tr=S.rows.map((r,i)=>`<tr class="${r.on?'':'off'}" data-k="r${i}">
+      <td>${many?`<input type="checkbox" class="on" ${r.on?'checked':''} aria-label="${esc(r.path)} 적용">`:''}</td>
+      <td class="where" title="${esc(r.file)} › ${esc(r.path)}"><span class="file">${esc(r.file)} › </span>${esc(r.path)}</td>
+      <td><input class="val" value="${esc(r.v)}" aria-label="${esc(r.path)} 값"></td><td class="arrow">→</td><td>${resCell(r,true)}</td></tr>`).join('');
+  const ts=S.tests.map((r,i)=>`<tr class="test" data-k="t${i}"><td></td><td class="where">시험 값 <button class="ghost rowx" title="지우기" aria-label="시험 값 지우기">×</button></td>
+      <td><input class="val" value="${esc(r.v)}" placeholder="값 입력" aria-label="시험 값"></td><td class="arrow">→</td><td>${resCell(r,false)}</td></tr>`).join('');
+  $('rows').innerHTML=tr+ts+`<tr class="addrow"><td></td><td class="ui" colspan="4"><button class="link" id="addTest">＋ 시험 값 추가</button> <span class="muted">· 적용되지 않고 결과만 봅니다</span></td></tr>`;
+}
+function renderFoot(){
+  const f=$('foot'),ok=S.state==='success'||S.state==='error',list=applicable(),warned=list.filter(r=>check(r,true).length);
+  f.className='foot';
+  if(S.confirm&&list.length){
+    f.classList.add('confirm');if(warned.length)f.classList.add('warned');
+    const one=list.length===1?list[0]:null;
+    f.innerHTML=`<span class="hint"><b>${one?esc(one.path.split(' › ').at(-1)):`${list.length}개 값`}</b>${one?` <del class="mono">${esc(one.v)}</del> → <span class="mono">${esc(one.out)}</span>`:'을 결과로 바꿉니다'} · 자료형 유지${warned.length?` · <span style="color:var(--changed)">⚠ 경고 ${warned.length}개 포함</span>`:''}<br>Ctrl+Z 한 번으로 모두 되돌립니다 · 파일은 저장하지 않습니다</span>
+      <button class="btn" id="cancelApply">취소</button><button class="btn primary" id="doApply">${warned.length?'그래도 적용':'적용'}</button>`;
+    $('cancelApply').onclick=()=>{S.confirm=false;render()};
+    $('doApply').onclick=()=>{list.forEach(r=>{r.v=r.out});toast(`${list.length}개 값을 바꿨습니다 · 창을 닫습니다`);S.confirm=false;runNow();render()};
+    return;
+  }
+  const on=S.rows.filter(r=>r.on);
+  const blocked=on.filter(r=>check(r,true).some(w=>w.block)).length, failed=on.filter(r=>r.err).length, same=on.filter(r=>check(r,true).some(w=>w.same)).length;
+  const skip=[blocked&&`${blocked}개 자료형 불일치`,failed&&`${failed}개 오류`,same&&`${same}개 변화 없음`].filter(Boolean).join(', ');
+  const hint=!S.rows.length?'대상 없음 · 결과 복사만 할 수 있습니다':S.state==='running'?'실행 중 · Esc로 중지':S.state==='stale'?'수정 중 · 잠시 뒤 다시 실행합니다':
+    !ok?'실행하면 결과를 확인할 수 있습니다':
+    list.length?`${list.length}개 적용 가능${skip?` · 제외: ${skip}`:''} · 적용 전까지 원래 값 유지`:
+    skip?`적용할 값이 없습니다 · ${skip}`:'적용할 값을 선택하세요';
+  f.innerHTML=`<span class="hint">${hint}</span><button class="btn" id="copy" ${ok?'':'disabled'}>결과 복사</button><button class="btn primary" id="apply" ${list.length&&ok?'':'disabled'}>${list.length>1?`${list.length}개 값에 적용…`:'값에 적용…'}</button>`;
+  $('copy').onclick=()=>{const txt=[...S.rows,...S.tests].filter(r=>r.out!=null).map(r=>r.out).join('\n');try{navigator.clipboard.writeText(txt).catch(()=>{})}catch{};toast('결과를 복사했습니다 (한 줄에 하나)')};
+  $('apply').onclick=()=>{S.confirm=true;render()};
+}
+function render(){
+  const s=cur(),running=S.state==='running';
+  renderReview();
+  $('pickName').textContent=s.name+(S.dirty?' •':'');
+  if(document.activeElement!==$('desc'))$('desc').value=s.desc;
+  if(document.activeElement!==$('code'))$('code').value=s.code;
+  $('saveState').innerHTML=S.dirty?'<i class="dot"></i>저장 안 됨':s.ex?'예제 · 저장하면 사본':'';
+  $('del').disabled=s.ex;
+  const errLine=[...S.rows,...S.tests].find(r=>r.err)?.err.line||0;
+  const lines=$('code').value.split('\n');
+  $('hl').innerHTML=highlight($('code').value).split('\n').map((l,i)=>i+1===errLine?`<span class="errl">${l||' '}</span>`:l).join('\n')+'\n';
+  $('gutter').innerHTML=lines.map((_,i)=>`<span class="${i+1===errLine?'err':''}">${i+1}</span>`).join('');
+  $('runState').innerHTML=running?'<span class="spin"></span>실행 중 · <button class="link" id="stop">중지 Esc</button>':
+    S.state==='stale'?'<span class="muted">수정 중…</span>':
+    S.state==='success'?`<span class="okc">✓</span> ${S.elapsed}초`:S.state==='error'?'<span class="badc">✕ 일부 오류</span>':S.auto?'':'<span class="muted">Ctrl+Enter로 실행</span>';
+  const st=$('stop');if(st)st.onclick=e=>{e.stopPropagation();stop()};
+  $('auto').checked=S.auto;
+  $('logBtn').textContent=S.logOpen?'출력 닫기':`출력${S.log?' ●':''}`;
+  $('log').classList.toggle('open',S.logOpen);$('log').textContent=S.log||'print() 출력과 오류 상세가 여기에 표시됩니다.';
+  renderRows();renderFoot();
+}
+let timer;
+function schedule(ms){clearTimeout(timer);S.confirm=false;[...S.rows,...S.tests].forEach(r=>{delete r.out;delete r.err});
+  if(!S.auto&&ms!==0){S.state='ready';return}
+  S.state='stale';timer=setTimeout(()=>{S.state='running';render();timer=setTimeout(()=>{runNow();render()},350)},ms??600)}
+function runNow(){
+  const s=cur(),logs=[];
+  [...S.rows,...S.tests].forEach((r,i)=>{delete r.out;delete r.err;if(!r.v&&!S.rows.includes(r))return;try{r.out=s.fn(r.v)}catch(e){r.err=e.line?e:{line:1,msg:String(e)};logs.push(`[${i+1}] File "user_script.py", line ${r.err.line}\n${r.err.msg}`)}});
+  S.log=logs.join('\n\n');S.elapsed=(0.08+Math.random()*.08).toFixed(2);
+  S.state=[...S.rows,...S.tests].some(r=>r.err)?'error':'success';
+}
+function stop(){clearTimeout(timer);S.state='ready';[...S.rows,...S.tests].forEach(r=>{delete r.out;delete r.err});toast('실행을 중지했습니다');render()}
+function toast(t){const el=$('toast');el.textContent=t;el.hidden=false;clearTimeout(el._t);el._t=setTimeout(()=>el.hidden=true,1800)}
+
+$('pick').onclick=e=>{e.stopPropagation();$('pop').hidden=!$('pop').hidden;if(!$('pop').hidden){renderList();$('q').focus()}};
+$('pop').onclick=e=>e.stopPropagation();
+$('q').oninput=renderList;
+$('list').onclick=e=>{const b=e.target.closest('.item');if(!b)return;if(S.dirty&&b.dataset.id!==S.sel){toast('저장 안 된 코드가 있습니다 · 앱에서는 저장/버리기/취소를 묻습니다');return}S.sel=b.dataset.id;$('pop').hidden=true;schedule(0);render()};
+$('newBtn').onclick=()=>{const c={id:'n'+Date.now(),name:'새 스크립트',desc:'',code:'result = value',ex:false,fn:v=>v};mine.unshift(c);S.sel=c.id;S.dirty=true;$('pop').hidden=true;schedule(0);render();$('code').focus()};
+$('desc').oninput=()=>{cur().desc=$('desc').value;S.dirty=true;render()};
+$('code').oninput=()=>{cur().code=$('code').value;S.dirty=true;schedule();render()};
+$('auto').onchange=()=>{S.auto=$('auto').checked;if(S.auto)schedule(0);render()};
+$('auto').parentElement.onpointerdown=e=>e.stopPropagation();
+$('runNow').onclick=e=>{e.stopPropagation();schedule(0);render()};
+$('logBtn').onclick=e=>{e.stopPropagation();S.logOpen=!S.logOpen;render()};
+$('rows').addEventListener('input',e=>{const tr=e.target.closest('tr');if(!tr||!e.target.classList.contains('val'))return;const k=tr.dataset.k,r=k[0]==='r'?S.rows[+k.slice(1)]:S.tests[+k.slice(1)];r.v=e.target.value;schedule();
+  const pos=e.target.selectionStart;render();const box=$('rows').querySelector(`tr[data-k="${k}"] .val`);box.focus();box.setSelectionRange(pos,pos)});
+$('rows').addEventListener('change',e=>{if(!e.target.classList.contains('on'))return;S.rows[+e.target.closest('tr').dataset.k.slice(1)].on=e.target.checked;S.confirm=false;render()});
+$('rows').addEventListener('click',e=>{
+  if(e.target.id==='addTest'){S.tests.push({v:''});render();$('rows').querySelector(`tr[data-k="t${S.tests.length-1}"] .val`).focus()}
+  else if(e.target.closest('.rowx')){S.tests.splice(+e.target.closest('tr').dataset.k.slice(1),1);render()}
+  else if(e.target.closest('.goErr')){const line=+e.target.dataset.line,c=$('code'),ls=c.value.split('\n');let p=0;for(let i=0;i<line-1;i++)p+=ls[i].length+1;c.focus();c.setSelectionRange(p,p+ls[line-1].length)}});
+$('all').onchange=()=>{S.rows.forEach(r=>r.on=$('all').checked);S.confirm=false;render()};
+$('save').onclick=()=>{const s=cur();if(s.ex){const c={...s,id:'c'+Date.now(),ex:false};mine.unshift(c);S.sel=c.id;toast('예제를 내 스크립트로 저장했습니다')}else toast('저장했습니다');S.dirty=false;render()};
+$('more').onclick=e=>{e.stopPropagation();$('menu').hidden=!$('menu').hidden};
+document.addEventListener('click',()=>{$('menu').hidden=true;$('pop').hidden=true});
+$('rename').onclick=()=>toast('앱에서는 선택 메뉴 자리에서 이름을 바로 고칩니다');
+$('saveAs').onclick=()=>{const s=cur();const c={...s,id:'c'+Date.now(),ex:false,name:s.name+' 사본'};mine.unshift(c);S.sel=c.id;S.dirty=false;toast('사본으로 저장했습니다');render()};
+$('reload').onclick=()=>toast('보관함을 다시 읽었습니다');
+$('del').onclick=()=>{const i=mine.findIndex(x=>x.id===S.sel);if(i>=0){mine.splice(i,1);S.sel='ip';S.dirty=false;toast('삭제했습니다');schedule(0);render()}};
+$('editor').onclick=e=>{if(!e.target.closest('textarea'))$('code').focus()};
+// 표 높이: 띠를 끌어 조절
+$('bar').onpointerdown=e=>{if(e.target.closest('button,label,input'))return;const y0=e.clientY,h0=$('tablewrap').offsetHeight;$('bar').setPointerCapture(e.pointerId);
+  $('bar').onpointermove=m=>$('tablewrap').style.setProperty('--th',Math.max(110,Math.min(480,h0-(m.clientY-y0)))+'px');
+  $('bar').onpointerup=()=>{$('bar').onpointermove=null}};
+document.addEventListener('keydown',e=>{
+  if(e.ctrlKey&&e.key==='Enter'){e.preventDefault();schedule(0);render()}
+  else if(e.key==='Escape'){if(S.state==='running'||S.state==='stale')stop();else if(S.confirm){S.confirm=false;render()}else{$('pop').hidden=true;$('menu').hidden=true}}
+  else if(e.ctrlKey&&e.key.toLowerCase()==='s'){e.preventDefault();$('save').click()}
+  else if(e.key==='Tab'&&e.target.id==='code'&&!e.ctrlKey){e.preventDefault();const c=e.target;c.setRangeText('    ',c.selectionStart,c.selectionEnd,'end');c.oninput()}
+});
+loadTarget('one');render();
+</script>
+</body>
+</html>

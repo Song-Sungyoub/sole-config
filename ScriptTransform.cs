@@ -8,7 +8,7 @@ public partial class MainWindow
 {
     private static readonly string scriptBetaFile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SoleConfig","script-beta.txt");
     private bool ScriptEnabled=>ReadScriptEnabled(scriptBetaFile);
-    private static bool ReadScriptEnabled(string path){try{return File.ReadAllText(path)=="true";}catch{return false;}}
+    private static bool ReadScriptEnabled(string path){try{return File.ReadAllText(path)!="false";}catch{return true;}}
     private bool scriptOpening;
     internal static Button? FindButtonForScript(DependencyObject? node)=>Find<Button>(node);
     private async void OpenScript(ConfigNode? node)
@@ -50,24 +50,50 @@ public partial class MainWindow
         catch(Exception e){Message.Text=e.Message;}
         finally{scriptOpening=false;}
     }
-    private ScriptTransformViewModel CreateScriptModel(ConfigNode? node,ScriptLibrary? library=null)
+    private static readonly string scriptAutoFile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SoleConfig","script-auto.txt");
+    // 자동 미리보기는 기본 켬. 끄면 Ctrl+Enter/실행 버튼으로만 실행한다.
+    internal static bool ReadScriptAuto(string path){try{return File.ReadAllText(path)!="false";}catch{return true;}}
+    private ScriptTransformViewModel CreateScriptModel(ConfigNode? node,ScriptLibrary? library=null,bool? autoRun=null)
     {
-            var session=Session;var doc=document;var baseline=session?.Text;var target=node;
-            var format=session?.Format;var separator=session?.Separator;var header=session?.CsvHeader;
-            var structure=session?.StructureEditing;var raw=session?.RawEditing;
-            string? Validate(string value)
+        var session=Session;var doc=document;var baseline=session?.Text;
+        var format=session?.Format;var separator=session?.Separator;var header=session?.CsvHeader;
+        var structure=session?.StructureEditing;var raw=session?.RawEditing;
+        var nodes=doc?.All.ToList()??[];
+        // 대상: 선택한 값 + (요청 시) 같은 이름의 다른 값. 값만 바꾸므로 노드 순서는 적용 중에도 유지된다.
+        var similar=node==null?[]:nodes.Where(n=>n!=node&&n.Name==node.Name&&n.Editable&&!n.Group&&n.Kind!="Null"&&n.Value.IndexOfAny(['\r','\n'])<0).Take(200).ToList();
+        var all=(node==null?new List<ConfigNode>():[node]).Concat(similar).ToList();
+        var indexes=all.Select(n=>nodes.IndexOf(n)).ToList();
+        string Label(ConfigNode n)=>(session?.Title??"")+" / "+n.Path;
+        string? Stale()
+        {
+            if(session==null||doc==null)return "독립 시험에서는 결과 복사만 가능합니다.";
+            if(session!=Session||session.Text!=baseline||session.Format!=format||session.Separator!=separator||session.CsvHeader!=header||session.StructureEditing!=structure||session.RawEditing!=raw||session.Input!=null||session.Draft!=null||session.PendingDeletes.Count>0)return "대상 문서가 변경되었습니다. 다시 열어주세요.";
+            return null;
+        }
+        string? Validate(int index,string value)
+        {
+            if(Stale() is {} stale)return stale;
+            try{var candidate=doc!.Change(all[index],value);_ = new ConfigDocument(candidate,format!,session!.Separator);return null;}
+            catch(Exception e){return "현재 자료형에 적용할 수 없습니다: "+e.Message;}
+        }
+        async Task ApplyMany(IReadOnlyList<(int Index,string Value)> changes)
+        {
+            if(Stale() is {} stale)throw new IOException(stale);
+            var text=baseline!;
+            foreach(var (index,value) in changes)
             {
-                if(target==null||session==null||doc==null)return "독립 시험에서는 결과 복사만 가능합니다.";
-                if(session!=Session||session.Text!=baseline||session.Format!=format||session.Separator!=separator||session.CsvHeader!=header||session.StructureEditing!=structure||session.RawEditing!=raw||session.Input!=null||session.Draft!=null||session.PendingDeletes.Count>0)return "대상 문서가 변경되었습니다. 다시 열어주세요.";
-                try{var candidate=doc.Change(target,value);_ = new ConfigDocument(candidate,format!,session.Separator);return null;}
-                catch(Exception e){return "현재 자료형에 적용할 수 없습니다: "+e.Message;}
+                var current=new ConfigDocument(text,format!,session!.Separator).All.ElementAtOrDefault(indexes[index]);
+                if(current==null||current.Path!=all[index].Path||current.Value!=all[index].Value)throw new IOException("대상 위치를 찾지 못했습니다: "+all[index].Path);
+                text=new ConfigDocument(text,format!,session.Separator).Change(current,value);
             }
-            return new ScriptTransformViewModel(target==null?"독립 시험 · 대상 없음":(session?.Title??"")+" / "+target.Path,target?.DisplayKind??"String",target?.Value??"",target!=null,Validate,async value=>
-            {
-                if(Validate(value) is {} error)throw new IOException(error);
-                await Apply(doc!.Change(target!,value));
-                if(session!.Format=="CSV"){Csv.UpdateLayout();var n=csvRows.SelectMany(r=>r.Children).FirstOrDefault(n=>n.Path==target!.Path);if(n!=null){int row=csvRows.IndexOf(n.Parent!),col=n.Parent!.Children.IndexOf(n);Csv.CurrentCell=new DataGridCellInfo(Csv.Items[row],Csv.Columns[col]);Csv.ScrollIntoView(Csv.Items[row],Csv.Columns[col]);}}
-                else if(document?.All.FirstOrDefault(n=>n.Path==target!.Path) is {} n)SelectNode(n,true);
-            },library);
+            _ = new ConfigDocument(text,format!,session!.Separator);
+            await Apply(text);
+            var target=all[changes[0].Index];
+            if(session.Format=="CSV"){Csv.UpdateLayout();var n=csvRows.SelectMany(r=>r.Children).FirstOrDefault(n=>n.Path==target.Path);if(n!=null){int row=csvRows.IndexOf(n.Parent!),col=n.Parent!.Children.IndexOf(n);Csv.CurrentCell=new DataGridCellInfo(Csv.Items[row],Csv.Columns[col]);Csv.ScrollIntoView(Csv.Items[row],Csv.Columns[col]);}}
+            else if(document?.All.FirstOrDefault(n=>n.Path==target.Path) is {} n)SelectNode(n,true);
+        }
+        ScriptTarget Target(ConfigNode n)=>new(Label(n),n.Value,n.DisplayKind);
+        return new ScriptTransformViewModel(all.Take(node==null?0:1).Select(Target).ToList(),Validate,ApplyMany,library,null,autoRun??ReadScriptAuto(scriptAutoFile),similar.Select(Target).ToList(),Stale)
+        {AutoRunChanged=value=>{try{Directory.CreateDirectory(Path.GetDirectoryName(scriptAutoFile)!);File.WriteAllText(scriptAutoFile,value?"true":"false");}catch{}}};
     }
 }

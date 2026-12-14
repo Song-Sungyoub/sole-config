@@ -31,13 +31,29 @@ public partial class MainWindow
         draggedTab = Find<Button>(e.OriginalSource as DependencyObject) == null
             ? Find<TabItem>(e.OriginalSource as DependencyObject)?.DataContext as FileSession : null;
         tabDragStart = e.GetPosition(Files);
+        if (draggedTab != null && MarkTabs(draggedTab)) { draggedTab = null; e.Handled = true; return; }
         // Do not select/parse a different large file just to start dragging its header.
         if (draggedTab != null) { Files.CaptureMouse();e.Handled=true; }
     }
+    // Ctrl+click toggles a tab, Shift+click marks the range from the active tab. The active tab joins the group.
+    private bool MarkTabs(FileSession tab)
+    {
+        var mods = Keyboard.Modifiers;
+        if (mods.HasFlag(ModifierKeys.Shift) && Session is { } active)
+        {
+            int a = sessions.IndexOf(active), b = sessions.IndexOf(tab);
+            for (int i = 0; i < sessions.Count; i++) sessions[i].Marked = i >= Math.Min(a, b) && i <= Math.Max(a, b);
+            return true;
+        }
+        if (mods.HasFlag(ModifierKeys.Control)) { tab.Marked = !tab.Marked; if (Session != null) Session.Marked = sessions.Any(s => s != Session && s.Marked); return true; }
+        return false;
+    }
+    private FileSession[] TabGroup(FileSession tab) => tab.Marked ? sessions.Where(s => s.Marked).ToArray() : [tab];
+    private static void ClearMarks(IEnumerable<FileSession> tabs) { foreach (var t in tabs) t.Marked = false; }
     private void TabMouseUp(object sender, MouseButtonEventArgs e)
     {
         var tab=draggedTab;draggedTab=null;Files.ReleaseMouseCapture();
-        if(tab!=null&&sessions.Contains(tab)){Files.SelectedItem=tab;e.Handled=true;}
+        if(tab!=null&&sessions.Contains(tab)){if(!tab.Marked)ClearMarks(sessions);Files.SelectedItem=tab;e.Handled=true;}
     }
     private void TabMouseMove(object sender, MouseEventArgs e)
     {
@@ -46,14 +62,15 @@ public partial class MainWindow
         if (Math.Abs(point.X - tabDragStart.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(point.Y - tabDragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
         var tab = draggedTab; draggedTab = null; tabDragCancelled = false;
         Files.ReleaseMouseCapture();
-        var data = new DataObject(); data.SetData(typeof(FileSession), tab);
+        var group = TabGroup(tab);
+        var data = new DataObject(); data.SetData(typeof(FileSession), tab); data.SetData(typeof(FileSession[]), group);
         activeTabDrags++;
         try
         {
-            tabDragPreview=new TabDragPreview(tab.Title,tab.Format);
+            tabDragPreview=new TabDragPreview(group.Length>1?$"{group.Length}개 탭":tab.Title,group.Length>1?"여러 문서":tab.Format);
             UpdateTabDragPreview();
             var effect = DragDrop.DoDragDrop(Files, data, DragDropEffects.Move);
-            FinishTabDrag(tab, effect);
+            FinishTabDrag(group, effect);
         }
         finally { tabDragPreview?.Close();tabDragPreview=null;activeTabDrags--; }
     }
@@ -70,15 +87,16 @@ public partial class MainWindow
         if(!window.IsVisible||window.WindowState==WindowState.Minimized||!window.Files.IsVisible||PresentationSource.FromVisual(window.Files)==null)return false;
         return new Rect(window.Files.RenderSize).Contains(window.Files.PointFromScreen(screen));
     }
-    private void FinishTabDrag(FileSession tab, DragDropEffects effect)
+    private void FinishTabDrag(FileSession[] group, DragDropEffects effect)
     {
+        var tab = group[0];
         // A successful merge can close this window inside the OLE drag loop.
         if (effect != DragDropEffects.None || tabDragCancelled || ReferenceEditor!=null || !sessions.Contains(tab) || PresentationSource.FromVisual(Files) == null) return;
         // WPF's cached mouse position can still point to the tab after the OLE drag loop returns.
         if(!GetCursorPos(out var screen))return;
         var point=new Point(screen.X,screen.Y);
         // A busy destination may reject a drop. Do not turn that rejection into a new window.
-        if(!Editors.Any(w=>IsOverTabStrip(w,point)))DetachTab(tab,point);
+        if(!Editors.Any(w=>IsOverTabStrip(w,point)))DetachTabs(group,point);
     }
     private void TabDragContinue(object sender, QueryContinueDragEventArgs e)
     {
@@ -100,10 +118,13 @@ public partial class MainWindow
     private void TabDrop(object sender, DragEventArgs e)
     {
         if (e.Data.GetData(typeof(FileSession)) is not FileSession tab) return;
+        var group = e.Data.GetData(typeof(FileSession[])) as FileSession[] ?? [tab];
         var before = Find<TabItem>(e.OriginalSource as DependencyObject)?.DataContext as FileSession;
         var index = before == null ? sessions.Count : sessions.IndexOf(before);
         if (before != null && Find<TabItem>(e.OriginalSource as DependencyObject) is { } item && e.GetPosition(item).X > item.ActualWidth / 2) index++;
-        e.Effects = MoveTabHere(tab, index)?DragDropEffects.Move:DragDropEffects.None; e.Handled = true;
+        // Dropping on a tab of the moving group keeps the group where it is.
+        if (before != null && group.Contains(before) && group.Length > 1) { e.Effects = DragDropEffects.Move; e.Handled = true; return; }
+        e.Effects = MoveTabsHere(group, index)?DragDropEffects.Move:DragDropEffects.None; e.Handled = true;
     }
     private bool MoveTabHere(FileSession tab, int index)
     {
@@ -133,13 +154,28 @@ public partial class MainWindow
         BringForward();
         return true;
     }
-    private void DetachTab(FileSession tab,Point? screenPoint=null)
+    // Moves the tabs in order; index advances past each inserted tab. Marks are cleared after a move.
+    private bool MoveTabsHere(FileSession[] group, int index)
     {
+        bool moved = false;
+        foreach (var tab in group)
+        {
+            if (!MoveTabHere(tab, index)) break;
+            moved = true; index = sessions.IndexOf(tab) + 1;
+        }
+        ClearMarks(group);
+        if (moved) Files.SelectedItem = group.LastOrDefault(sessions.Contains);
+        return moved;
+    }
+    private void DetachTab(FileSession tab,Point? screenPoint=null)=>DetachTabs([tab],screenPoint);
+    private void DetachTabs(FileSession[] group,Point? screenPoint=null)
+    {
+        var tab=group[0];
         if(!sessions.Contains(tab)||ReferenceEditor!=null)return;
         var target = new MainWindow { WindowStartupLocation = WindowStartupLocation.Manual, Left = Left + 32, Top = Top + 32 };
         target.editorView = editorView;target.stageWidths.AddRange(stageWidths);target.SetZoom(zoomPercent);target.Show();
         if(screenPoint is {} point)TabDragPreview.Place(target,(int)point.X-40,(int)point.Y-20);
-        if(!target.MoveTabHere(tab,0)){target.closingForUpdate=true;target.Close();}
+        if(!target.MoveTabsHere(group,0)){target.closingForUpdate=true;target.Close();}
     }
     private void ShowTabLoading(FileSession tab)
     {
@@ -157,13 +193,15 @@ public partial class MainWindow
     private void TabContextMenu(object sender, MouseButtonEventArgs e)
     {
         if (Find<TabItem>(e.OriginalSource as DependencyObject)?.DataContext is not FileSession tab) return;
-        Files.SelectedItem = tab;
-        var menu = new ContextMenu(); var detach = new MenuItem { Header = "새 창으로 이동" };
-        detach.Click += (_, _) => DetachTab(tab); menu.Items.Add(detach);
+        var group = TabGroup(tab);
+        if (group.Length == 1) { ClearMarks(sessions); Files.SelectedItem = tab; }
+        var suffix = group.Length > 1 ? $" ({group.Length}개 탭)" : "";
+        var menu = new ContextMenu(); var detach = new MenuItem { Header = "새 창으로 이동" + suffix };
+        detach.Click += (_, _) => DetachTabs(group); menu.Items.Add(detach);
         foreach (var window in Editors.Where(w => w != this).ToArray())
         {
-            var move = new MenuItem { Header = "다른 창으로 이동 · " + (window.Session?.Title ?? "빈 창") };
-            move.Click += (_, _) => window.MoveTabHere(tab, window.sessions.Count); menu.Items.Add(move);
+            var move = new MenuItem { Header = "다른 창으로 이동" + suffix + " · " + (window.Session?.Title ?? "빈 창") };
+            move.Click += (_, _) => window.MoveTabsHere(group, window.sessions.Count); menu.Items.Add(move);
         }
         if(tab.FilePath is string path)
         {
@@ -206,13 +244,22 @@ public partial class MainWindow
         if(sessions.Count!=count||target.sessions.Count!=1)throw new Exception("Duplicate open across windows");
         MoveTabHere(tab,0);await WaitForTabLoad();
         if(PresentationSource.FromVisual(target.Files)!=null)throw new Exception("Merged source window still connected");
-        target.FinishTabDrag(tab,DragDropEffects.Move);
-        target.FinishTabDrag(tab,DragDropEffects.None);
+        target.FinishTabDrag([tab],DragDropEffects.Move);
+        target.FinishTabDrag([tab],DragDropEffects.None);
         if(Editors.Contains(target)||sessions[0]!=tab||Session!=tab||!tab.CanUndo||Search.Text!="host"||!sourceMode)throw new Exception("Tab merge and last-window close");
         MoveTabHere(tab,sessions.Count);
         if(sessions[^1]!=tab)throw new Exception("Tab reorder");
         tab.Undo();if(tab.Text!="{\"host\":\"original\"}")throw new Exception("Undo after tab transfer");
         await ShowSessionText();
+        // Several marked tabs move together, keep their order, and come back in one move.
+        var a=new FileSession("JSON","{}");var b=new FileSession("YAML","a: 1\n");sessions.Add(a);sessions.Add(b);
+        Files.SelectedItem=a;a.Marked=b.Marked=true;var group=TabGroup(b);
+        if(!group.SequenceEqual(new[]{a,b}))throw new Exception("Tab group order");
+        DetachTabs(group);var many=Editors.Single(w=>w!=this&&w.sessions.Contains(a));await many.WaitForTabLoad();
+        if(sessions.Contains(a)||sessions.Contains(b)||!many.sessions.SequenceEqual(new[]{a,b})||a.Marked||b.Marked)throw new Exception("Multi-tab detach");
+        a.Marked=b.Marked=true;MoveTabsHere(many.TabGroup(a),0);await WaitForTabLoad();
+        if(Editors.Contains(many)||sessions[0]!=a||sessions[1]!=b)throw new Exception("Multi-tab merge");
+        sessions.Remove(a);sessions.Remove(b);
         var beforeClose = sessions.ToArray();
         if (CloseAllTabs(_ => false) || !sessions.SequenceEqual(beforeClose)) throw new Exception("Close all cancel preserves tabs");
         var confirmed = new List<FileSession>();

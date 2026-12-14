@@ -14,10 +14,14 @@ public sealed class PythonRunner
     public PythonRunner(string? folder=null){this.folder=folder??Path.Combine(AppContext.BaseDirectory,"Python");}
     public bool Available=>File.Exists(Path.Combine(folder,"python.exe"))&&File.Exists(Path.Combine(folder,"runner.py"))&&!blocked;
     public async Task<PythonResult> RunAsync(string code,string value,CancellationToken cancel)
+    {var results=await RunManyAsync(code,[value],cancel).ConfigureAwait(false);return results[0];}
+    // 여러 값을 한 프로세스에서 실행한다. 제한 시간 5초는 전체 묶음 기준. 각 결과의 Log는 묶음 전체 출력.
+    public async Task<IReadOnlyList<PythonResult>> RunManyAsync(string code,IReadOnlyList<string> values,CancellationToken cancel)
     {
         if(!Available)throw new IOException("Python 실행 환경이 없거나 종료 확인이 필요합니다. 앱 설치를 복구해주세요.");
         var utf8=new UTF8Encoding(false,true);
-        if(utf8.GetByteCount(code)>65536||utf8.GetByteCount(value)>1048576)throw new IOException("코드 64 KiB / 입력 1 MiB 제한을 초과했습니다.");
+        if(values.Count is 0 or >500)throw new IOException("한 번에 1~500개 값을 실행할 수 있습니다.");
+        if(utf8.GetByteCount(code)>65536||values.Any(v=>utf8.GetByteCount(v)>1048576)||values.Sum(v=>(long)utf8.GetByteCount(v))>4*1048576)throw new IOException("코드 64 KiB / 입력 값당 1 MiB · 전체 4 MiB 제한을 초과했습니다.");
         var id=Guid.NewGuid().ToString("N");
         await Task.Run(CleanAbandoned,cancel).ConfigureAwait(false);
         var work=Path.Combine(RunRoot,id);Directory.CreateDirectory(work);
@@ -45,7 +49,7 @@ public sealed class PythonRunner
             // Trusted runner blocks in json.load(stdin). Attach before sending code.
             job.Attach(process);attached=true;
             streams=Task.WhenAll(Drain(process.StandardOutput.BaseStream),Drain(process.StandardError.BaseStream));
-            var request=JsonSerializer.Serialize(new{runId=id,code,value});
+            var request=JsonSerializer.Serialize(new{runId=id,code,values});
             await process.StandardInput.WriteAsync(request.AsMemory(),timeout.Token).ConfigureAwait(false);
             process.StandardInput.Close();
             await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
@@ -57,14 +61,20 @@ public sealed class PythonRunner
             var response=Path.Combine(work,"result.json");
             if(!File.Exists(response)||new FileInfo(response).Length>7*1048576)throw new IOException("실행 결과가 없거나 응답 크기를 초과했습니다.");
             using var json=JsonDocument.Parse(await File.ReadAllTextAsync(response,utf8,cancel).ConfigureAwait(false));var r=json.RootElement;
-            if(r.GetProperty("protocolVersion").GetInt32()!=1||r.GetProperty("runId").GetString()!=id)throw new IOException("잘못된 실행 응답입니다.");
-            if(r.GetProperty("success").GetBoolean())
+            if(r.GetProperty("protocolVersion").GetInt32()!=2||r.GetProperty("runId").GetString()!=id)throw new IOException("잘못된 실행 응답입니다.");
+            var items=r.GetProperty("results");if(items.GetArrayLength()!=values.Count)throw new IOException("실행 결과 수가 맞지 않습니다.");
+            var text=log.ToString();var results=new List<PythonResult>();
+            foreach(var x in items.EnumerateArray())
             {
-                var text=r.GetProperty("resultText").GetString()??throw new IOException("결과 누락");var kind=r.GetProperty("resultKind").GetString()??"";
-                if(utf8.GetByteCount(text)>1048576||kind is not ("String" or "Number" or "Boolean"))throw new IOException("결과 형식 또는 크기 오류");
-                return new(true,text,kind,"",0,0,log.ToString());
+                if(x.GetProperty("success").GetBoolean())
+                {
+                    var value=x.GetProperty("resultText").GetString()??throw new IOException("결과 누락");var kind=x.GetProperty("resultKind").GetString()??"";
+                    if(utf8.GetByteCount(value)>1048576||kind is not ("String" or "Number" or "Boolean"))throw new IOException("결과 형식 또는 크기 오류");
+                    results.Add(new(true,value,kind,"",0,0,text));
+                }
+                else results.Add(new(false,"","",x.GetProperty("errorKind").GetString()+": "+x.GetProperty("message").GetString(),x.GetProperty("line").GetInt32(),x.GetProperty("column").GetInt32(),text));
             }
-            return new(false,"","",r.GetProperty("errorKind").GetString()+": "+r.GetProperty("message").GetString(),r.GetProperty("line").GetInt32(),r.GetProperty("column").GetInt32(),log.ToString());
+            return results;
         }
         catch(OperationCanceledException)
         {throw new IOException(outputBytes>65536?"진단 출력이 64 KiB를 초과했습니다.":cancel.IsCancellationRequested?"실행을 중지했습니다.":"실행 제한 5초를 초과했습니다.");}

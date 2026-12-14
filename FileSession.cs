@@ -32,6 +32,9 @@ public sealed partial class FileSession : INotifyPropertyChanged
     public bool CanUndo => StructureEditing ? editUndo.Count > 0 : undo.Count > 0;
     public bool CanRedo => StructureEditing ? editRedo.Count > 0 : redo.Count > 0;
     public event PropertyChangedEventHandler? PropertyChanged;
+    // Ctrl/Shift+click on tabs marks several tabs to move together.
+    private bool marked;
+    public bool Marked { get => marked; set { if (marked == value) return; marked = value; PropertyChanged?.Invoke(this, new(nameof(Marked))); } }
     public void Notify() { PropertyChanged?.Invoke(this,new(nameof(Title))); PropertyChanged?.Invoke(this,new(nameof(Dirty))); }
     public FileSession(string format,string text="") { Format=format;Text=text;SavedText=""; }
     internal sealed record Snapshot(string? FilePath,string Format,string Text,string SavedText,int CodePage,byte[] Bom,byte[]? DiskHash,bool EncodingChanged,char Separator,bool CsvHeader,string? SelectedPath,string SearchText,bool SourceMode,string[] Collapsed, string? StructureBaseline=null, bool RawEditing=false, AddDraft? Draft=null, string[]? PendingDeletes=null, PendingInput? Input=null);

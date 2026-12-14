@@ -13,7 +13,7 @@ public partial class MainWindow
         int checks=0;
         void Check(bool ok,string name){if(!ok)throw new Exception("Script: "+name);checks++;}
         var betaPath=Path.Combine(output,"beta-test-"+Guid.NewGuid()+".txt");
-        Check(!ReadScriptEnabled(betaPath),"Beta defaults off");
+        Check(ReadScriptEnabled(betaPath),"Beta defaults on");
         File.WriteAllText(betaPath,"true");Check(ReadScriptEnabled(betaPath),"Beta enable persisted");
         File.WriteAllText(betaPath,"false");Check(!ReadScriptEnabled(betaPath),"Beta disable persisted");File.Delete(betaPath);
         var missingRunner=new PythonRunner(Path.Combine(output,"missing-python-"+Guid.NewGuid()));
@@ -61,14 +61,19 @@ public partial class MainWindow
         library.Delete(copy);Check(!library.Load().Items.Any(s=>s.Id==copy.Id),"delete only selected");
 
         string? applied=null,copied=null;
-        var model=new ScriptTransformViewModel("Setting.xml / ConfigPath / LocalIp","String","236.44.46.45",true,_=>null,value=>{applied=value;return Task.CompletedTask;},library,runner);
+        async Task Until(Func<bool> done){for(int i=0;i<200&&!done();i++)await Task.Delay(20);}
+        var model=new ScriptTransformViewModel([new("Setting.xml / ConfigPath / LocalIp","236.44.46.45","String")],(_,_)=>null,changes=>{applied=changes[0].Value;return Task.CompletedTask;},library,runner);
         var window=new ScriptTransformWindow(this,model,true);window.Show();
-        for(int i=0;i<50&&model.Selected==null;i++)await Task.Delay(20);
+        await Until(()=>model.Selected!=null);
         model.Confirm=(_,_,_)=>Task.FromResult(0);model.CopyText=s=>copied=s;
-        await model.RunAsync();Check(model.Result==ip.Text&&model.ApplyCommand.CanExecute(null),"VM successful preview");
-        model.CopyCommand.Execute(null);Check(copied==ip.Text&&applied==null,"copy without applying");
-        model.Input="1";Check(!model.CopyCommand.CanExecute(null)&&!model.ApplyCommand.CanExecute(null),"stale input result invalidation");
-        model.Input="236.44.46.45";await model.RunAsync();
+        var targetRow=model.Rows[0];var testRow=model.Rows[1];
+        testRow.Value="10.0.0.1";
+        await model.RunAsync();Check(targetRow.Result==ip.Text&&model.ApplyCommand.CanExecute(null),"VM successful preview");
+        Check(testRow.Result=="-34.-44.-44.-43"&&testRow.HasWarning&&!testRow.Applicable,"test value warning without apply");
+        model.CopyCommand.Execute(null);Check(copied==ip.Text+"\n-34.-44.-44.-43"&&applied==null,"copy without applying");
+        targetRow.Value="1";Check(!model.CopyCommand.CanExecute(null)&&!model.ApplyCommand.CanExecute(null),"stale input result invalidation");
+        await model.RunAsync();Check(targetRow.HasBlock&&!model.ApplyCommand.CanExecute(null),"changed test input is not applied");
+        model.RestoreCommand.Execute(targetRow);await model.RunAsync();
         window.UpdateLayout();await Task.Delay(80);
         async Task Shot(string name)
         {
@@ -77,40 +82,70 @@ public partial class MainWindow
             var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bitmap));using var file=File.Create(Path.Combine(output,name));png.Save(file);
         }
         await Shot("script-light.png");SetTheme(true,false);await Shot("script-dark.png");SetTheme(false,false);
-        window.Width=820;window.Height=620;await Shot("script-small.png");
-        model.ApplyCommand.Execute(null);await Task.Delay(50);Check(applied==ip.Text&&!window.IsVisible,"VM apply close");
+        window.Width=760;window.Height=560;await Shot("script-small.png");window.Width=1100;window.Height=780;
+        model.Code="# 각 자리에서 44를 뺀다 (한글 주석)\n"+model.Code;await model.RunAsync();await Shot("script-korean.png");
+        model.ApplyCommand.Execute(null);Check(model.Confirming&&applied==null,"apply confirms inside window");
+        model.CancelApplyCommand.Execute(null);Check(!model.Confirming&&applied==null,"confirm cancel");
+        model.ApplyCommand.Execute(null);await Shot("script-confirm.png");
+        model.ConfirmApplyCommand.Execute(null);await Task.Delay(50);Check(applied==ip.Text&&!window.IsVisible,"VM apply close");
+
+        // 자동 미리보기: 수정 후 잠시 뒤 다시 실행, 끄면 실행하지 않음.
+        var auto=new ScriptTransformViewModel([new("a","1","String")],(_,_)=>null,_=>Task.CompletedTask,library,runner,autoRun:true);
+        await auto.InitializeAsync();auto.Code="result = value + '!'";
+        await Until(()=>auto.Rows[0].Result=="1!");Check(auto.Rows[0].Result=="1!","auto preview after code edit");
+        auto.Rows[0].Value="2";Check(!auto.Rows[0].HasResult,"edit clears old result");
+        await Until(()=>auto.Rows[0].Result=="2!");Check(auto.Rows[0].Result=="2!","auto preview after value edit");
+        auto.AutoRun=false;auto.Rows[0].Value="3";await Task.Delay(900);Check(!auto.Rows[0].HasResult,"auto preview off");
+        await auto.CloseAsync();
 
         // Shared reference window accepts the script window and preserves behind-window scrolling.
-        var referenceModel=new ScriptTransformViewModel("시험","String","",false,_=>"no target",_=>Task.CompletedTask,library,runner);
+        var referenceModel=new ScriptTransformViewModel([],(_,_)=>"no target",_=>Task.CompletedTask,library,runner);
         var reference=new ScriptTransformWindow(this,referenceModel,false);
         var done=new TaskCompletionSource<bool>();reference.Closed+=(_,_)=>done.TrySetResult(true);
         var waiting=ShowReferenceWindow(reference,()=>{reference.Show();return done.Task;});
         Check(ReferenceEditor==reference,"reference lock shared with script window");
         await referenceModel.CloseAsync();await waiting;Check(ReferenceEditor==null,"reference guard released");
+        async Task ApplyAndWait(ScriptTransformViewModel m)
+        {
+            var closed=new TaskCompletionSource();m.CloseRequested+=()=>closed.TrySetResult();
+            m.ApplyCommand.Execute(null);m.ConfirmApplyCommand.Execute(null);await closed.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        }
         foreach(var (format,text) in new[]{("JSON","{\"host\":\"old\"}"),("XML","<host>old</host>"),("YAML","host: old\n"),("INI","host=old\n"),("CSV","old,other\n")})
         {
             var tab=new FileSession(format,text);sessions.Add(tab);Files.SelectedItem=tab;await Parse();
             var node=document!.All.First(n=>n.Editable&&n.Value=="old");
-            var editing=CreateScriptModel(node,library);editing.Code="result = 'changed'";editing.Confirm=(_,_,labels)=>Task.FromResult(labels.Length==3?1:0);
+            var editing=CreateScriptModel(node,library,false);editing.Code="result = 'changed'";editing.Confirm=(_,_,labels)=>Task.FromResult(labels.Length==3?1:0);
             await editing.RunAsync();Check(editing.ApplyCommand.CanExecute(null),format+" apply available");
-            var closed=new TaskCompletionSource();editing.CloseRequested+=()=>closed.TrySetResult();editing.ApplyCommand.Execute(null);await closed.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            await ApplyAndWait(editing);
             Check(tab.Text.Contains("changed")&&tab.CanUndo,format+" host apply/history");
             tab.Undo();await ShowSessionText();Check(tab.Text==text,format+" host undo");
             node=document!.All.First(n=>n.Editable&&n.Value=="old");
-            var stale=CreateScriptModel(node,library);stale.Code="result = 'new'";await stale.RunAsync();tab.Change(tab.Text+" ");
+            var stale=CreateScriptModel(node,library,false);stale.Code="result = 'new'";await stale.RunAsync();tab.Change(tab.Text+" ");
             Check(!stale.ApplyCommand.CanExecute(null),format+" changed target blocked");
             sessions.Remove(tab);
         }
+        // 같은 이름 값 여러 개: 고른 값만, 한 번의 Undo로 모두 되돌린다.
+        const string many="{\"a\":{\"ip\":\"236.44.46.45\"},\"b\":{\"ip\":\"236.44.46.46\"},\"c\":{\"ip\":\"x\"},\"d\":{\"ip\":\"236.44.46.47\"}}";
+        var manyTab=new FileSession("JSON",many);sessions.Add(manyTab);Files.SelectedItem=manyTab;await Parse();
+        var bulk=CreateScriptModel(document!.All.First(n=>n.Name=="ip"),library,false);bulk.Confirm=(_,_,labels)=>Task.FromResult(labels.Length==3?1:0);
+        Check(bulk.CanAddSimilar&&bulk.Rows.Count(r=>r.IsTarget)==1,"similar values offered, not added");
+        bulk.AddSimilarCommand.Execute(null);bulk.Code=ScriptLibrary.Examples[0].Code;await bulk.RunAsync();
+        Check(bulk.Rows.Count(r=>r.IsTarget)==4&&bulk.Rows.Count(r=>r.HasError)==1&&bulk.ApplyLabel=="3개 값에 적용…","bulk results and error row excluded");
+        bulk.Rows[3].Include=false;Check(bulk.ApplyLabel=="2개 값에 적용…","unchecked value excluded");
+        await ApplyAndWait(bulk);
+        Check(manyTab.Text.Contains("192.0.2.1")&&manyTab.Text.Contains("192.0.2.2")&&manyTab.Text.Contains("236.44.46.47")&&manyTab.Text.Contains("\"x\""),"bulk apply only chosen values");
+        manyTab.Undo();Check(manyTab.Text==many,"bulk apply single undo");sessions.Remove(manyTab);
+
         var numberTab=new FileSession("JSON","{\"n\":1}");sessions.Add(numberTab);Files.SelectedItem=numberTab;await Parse();
-        var number=CreateScriptModel(document!.All.First(n=>n.Name=="n"),library);number.Code="result = 'not a number'";await number.RunAsync();
-        Check(number.CopyCommand.CanExecute(null)&&!number.ApplyCommand.CanExecute(null),"number remains number");
-        numberTab.BeginStructure();number=CreateScriptModel(document!.All.First(n=>n.Name=="n"),library);number.Code="result = 2";number.Confirm=(_,_,labels)=>Task.FromResult(labels.Length==3?1:0);await number.RunAsync();
-        var structured=new TaskCompletionSource();number.CloseRequested+=()=>structured.TrySetResult();number.ApplyCommand.Execute(null);await structured.Task.WaitAsync(TimeSpan.FromSeconds(3));numberTab.Undo();
+        var number=CreateScriptModel(document!.All.First(n=>n.Name=="n"),library,false);number.Code="result = 'not a number'";await number.RunAsync();
+        Check(number.CopyCommand.CanExecute(null)&&!number.ApplyCommand.CanExecute(null)&&number.Rows[0].HasBlock,"number remains number");
+        numberTab.BeginStructure();number=CreateScriptModel(document!.All.First(n=>n.Name=="n"),library,false);number.Code="result = 2";number.Confirm=(_,_,labels)=>Task.FromResult(labels.Length==3?1:0);await number.RunAsync();
+        await ApplyAndWait(number);numberTab.Undo();
         Check(numberTab.Text=="{\"n\":1}","structure edit undo");sessions.Remove(numberTab);
 
-        var cancelModel=new ScriptTransformViewModel("시험","String","",false,_=>"",_=>Task.CompletedTask,library,runner);
-        cancelModel.Code="while True: pass";cancelModel.Confirm=(_,_,_)=>Task.FromResult(1);cancelModel.RunCommand.Execute(null);
-        await Task.Delay(100);await cancelModel.CloseAsync();Check(!cancelModel.Busy&&cancelModel.Status.Contains("중지"),"closing cancels actual execution");
-        File.WriteAllText(Path.Combine(output,"script-test-result.txt"),$"PASS: {checks} script checks; real embedded Python, limits/cancellation/job children, library conflicts, VM and WPF renders");
+        var cancelModel=new ScriptTransformViewModel([],(_,_)=>"",_=>Task.CompletedTask,library,runner);
+        cancelModel.Code="while True: pass";cancelModel.Rows[0].Value="x";cancelModel.Confirm=(_,_,_)=>Task.FromResult(1);cancelModel.RunCommand.Execute(null);
+        await Task.Delay(150);await cancelModel.CloseAsync();Check(!cancelModel.Busy&&cancelModel.RunState.Contains("중지"),"closing cancels actual execution");
+        File.WriteAllText(Path.Combine(output,"script-test-result.txt"),$"PASS: {checks} script checks; real embedded Python, limits/cancellation/job children, library conflicts, multi-value apply, auto preview, VM and WPF renders");
     }
 }
